@@ -5,6 +5,7 @@
 @Description : ImmuScope-EL use all MA (EL) and SA (EL) data to train for antigen presentation prediction
 """
 import os
+import sys
 # Honour CUDA_VISIBLE_DEVICES from the environment; "0" only when it is unset, which
 # keeps the previous behaviour as the default. Needed to run several models at once on
 # a multi-GPU box, since this has to be set before torch initialises CUDA.
@@ -61,14 +62,34 @@ def test_immuscope_el_with_loader(trainer, test_loader):
             test_loader.dataset.mhc_names[test_loader.dataset.indices])
 
 
-def train_one_model(model_id, data_cnf_path, model_cnf_path, device_str):
+def redirect_stdio(path):
+    """Point this process's stdout and stderr at `path`.
+
+    Done at file-descriptor level with dup2 rather than by rebinding sys.stdout, so it also
+    captures writers that hold their own reference to the original streams -- the logging
+    console handler, and tqdm, which writes progress bars straight to stderr with carriage
+    returns. Concurrent workers sharing one terminal otherwise overwrite each other's bars.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stream = open(path, 'a', buffering=1)
+    os.dup2(stream.fileno(), sys.stdout.fileno())
+    os.dup2(stream.fileno(), sys.stderr.fileno())
+    return stream           # kept alive deliberately; closing it would close the dup'd fds
+
+
+def train_one_model(model_id, data_cnf_path, model_cnf_path, device_str, stdout_path=None):
     """Train and evaluate a single model_id, and return its test-set predictions.
 
     Everything a model needs is keyed on model_id -- its checkpoint, its pseudo-label HDF5
     file and its result files -- so models are independent and this can be called in its own
     process. The configs are passed as paths and reloaded here rather than passed as objects,
     because a spawned worker starts from a fresh interpreter.
+
+    stdout_path, when given, is redirected to before anything else runs, so not one line
+    reaches the shared terminal.
     """
+    if stdout_path is not None:
+        redirect_stdio(Path(stdout_path))
     logger, data_cnf, model_cnf = load_config_and_setup_logging(
         data_cnf=data_cnf_path, model_cnf=model_cnf_path,
         logger_name=f'ImmuScope-{model_id}', log_suffix=f'-{model_id}')
@@ -133,14 +154,20 @@ def main(data_cnf, model_cnf, start_id, num_models, jobs):
 
     model_ids = list(range(start_id, start_id + num_models))
     jobs = max(1, min(jobs, len(model_ids)))
-    tasks = [(model_id, data_cnf_path, model_cnf_path, device)
+    # Concurrent workers sharing one terminal are unreadable, above all because tqdm redraws
+    # its bar with carriage returns, so each gets its own file. A serial run keeps the
+    # terminal.
+    stdout_dir = Path(data_cnf['logs']) / 'stdout'
+    tasks = [(model_id, data_cnf_path, model_cnf_path, device,
+              str(stdout_dir / f'{model_name}-{model_id}.out') if jobs > 1 else None)
              for model_id, device in zip(model_ids, assign_devices(len(model_ids)))]
 
     if jobs == 1:
         results = [train_one_model(*task) for task in tasks]
     else:
         logger.info(f'Training {len(model_ids)} models, {jobs} at a time, '
-                    f'over {torch.cuda.device_count()} GPU(s)')
+                    f'over {torch.cuda.device_count()} GPU(s); '
+                    f'per-model output in {stdout_dir}/')
         # 'spawn', not 'fork': a forked child inherits the parent's CUDA state and cannot
         # initialise its own. maxtasksperchild=1 gives every model a fresh process, so GPU
         # memory is released between models when jobs < num_models.

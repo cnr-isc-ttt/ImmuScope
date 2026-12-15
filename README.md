@@ -146,8 +146,17 @@ ImmuScope/
     `--jobs 10` needs ten times the host RAM of a serial run. Lower it if the machine is
     memory-constrained; finished models are written out as they complete either way.
 
-  Each model writes its own pair of log files, suffixed with its `model_id`. The ensemble
-  average over all models is written once, when the last model finishes.
+  With `--jobs` above 1, each model writes its own pair of log files, suffixed with its
+  `model_id`, and its own console output under `results/logs/stdout/`. Progress bars from
+  concurrent models would otherwise overwrite each other on the shared terminal, which leaves
+  it unreadable; the terminal keeps only the top-level progress. A serial run is unchanged and
+  still prints everything. Follow one model with:
+
+  ```bash
+  tail -f results/logs/stdout/ImmuScope-EL-0.out
+  ```
+
+  The ensemble average over all models is written once, when the last model finishes.
 
 ### 2. CD4<sup>+</sup> T cell epitope prediction
 
