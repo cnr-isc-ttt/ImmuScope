@@ -5,7 +5,6 @@
 @Description : ImmuScope-EL use all MA (EL) and SA (EL) data to train for antigen presentation prediction
 """
 import os
-import sys
 # Honour CUDA_VISIBLE_DEVICES from the environment; "0" only when it is unset, which
 # keeps the previous behaviour as the default. Needed to run several models at once on
 # a multi-GPU box, since this has to be set before torch initialises CUDA.
@@ -62,21 +61,6 @@ def test_immuscope_el_with_loader(trainer, test_loader):
             test_loader.dataset.mhc_names[test_loader.dataset.indices])
 
 
-def redirect_stdio(path):
-    """Point this process's stdout and stderr at `path`.
-
-    Done at file-descriptor level with dup2 rather than by rebinding sys.stdout, so it also
-    captures writers that hold their own reference to the original streams -- the logging
-    console handler, and tqdm, which writes progress bars straight to stderr with carriage
-    returns. Concurrent workers sharing one terminal otherwise overwrite each other's bars.
-    """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    stream = open(path, 'a', buffering=1)
-    os.dup2(stream.fileno(), sys.stdout.fileno())
-    os.dup2(stream.fileno(), sys.stderr.fileno())
-    return stream           # kept alive deliberately; closing it would close the dup'd fds
-
-
 def train_one_model(model_id, data_cnf_path, model_cnf_path, device_str, stdout_path=None):
     """Train and evaluate a single model_id, and return its test-set predictions.
 
@@ -121,14 +105,6 @@ def train_one_model(model_id, data_cnf_path, model_cnf_path, device_str, stdout_
 
     logger.info(f'------------- Finish training model_id: {model_id} ------------\n')
     return np.array(pred_instances), np.array(labels), np.array(mhc_names)
-
-
-def assign_devices(n_tasks):
-    """One device string per task, dealt round-robin over the visible GPUs."""
-    n_gpu = torch.cuda.device_count()
-    if n_gpu == 0:
-        return ['cpu'] * n_tasks
-    return [f'cuda:{i % n_gpu}' for i in range(n_tasks)]
 
 
 @click.command()

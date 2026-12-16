@@ -92,6 +92,23 @@ ImmuScope/
       --data-cnf configs/data.yaml \
       --model-cnf configs/ImmuScope-EL.yaml
   ```
+
+  This trains `--num_models` x 5 models, one per fold per `model_id`, and pools each
+  `model_id`'s five test folds into a prediction over the whole dataset. Every (model, fold)
+  pair is independent, so `--jobs` applies here too and has more to work with — even
+  `--num_models 1` offers five concurrent runs:
+
+  ```bash
+  python main_antigen_presentation_5cv.py \
+      --data-cnf configs/data.yaml \
+      --model-cnf configs/ImmuScope-EL.yaml \
+      --num_models 1 --jobs 5
+  ```
+
+  The pooled output is identical to a serial run: folds are concatenated in order 0-4
+  regardless of the order they finish in. See the notes on `--jobs` under the training command
+  below, which apply unchanged — above all that concurrency on a single GPU needs the CUDA MPS
+  daemon to be worth anything.
 - Train antigen presentation prediction model using single- and multi-allelic eluted ligand data.
 
   ```bash

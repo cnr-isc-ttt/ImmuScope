@@ -6,6 +6,7 @@
 
 import csv
 import os
+import sys
 from collections import namedtuple
 from pathlib import Path
 from ruamel.yaml import YAML
@@ -27,6 +28,30 @@ def truncated_normal_(tensor, mean=0.0, std=1.0):
     ind = valid.max(-1, keepdim=True)[1]
     tensor.data.copy_(tmp.gather(-1, ind).squeeze(-1))
     tensor.data.mul_(std).add_(mean)
+
+
+def redirect_stdio(path):
+    """Point this process's stdout and stderr at `path`.
+
+    Done at file-descriptor level with dup2 rather than by rebinding sys.stdout, so it also
+    captures writers that hold their own reference to the original streams -- the logging
+    console handler, and tqdm, which writes progress bars straight to stderr with carriage
+    returns. Concurrent workers sharing one terminal otherwise overwrite each other's bars.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stream = open(path, 'a', buffering=1)
+    os.dup2(stream.fileno(), sys.stdout.fileno())
+    os.dup2(stream.fileno(), sys.stderr.fileno())
+    return stream           # kept alive deliberately; closing it would close the dup'd fds
+
+
+def assign_devices(n_tasks):
+    """One device string per task, dealt round-robin over the visible GPUs."""
+    n_gpu = torch.cuda.device_count()
+    if n_gpu == 0:
+        return ['cpu'] * n_tasks
+    return [f'cuda:{i % n_gpu}' for i in range(n_tasks)]
 
 
 def load_config_and_setup_logging(data_cnf, model_cnf, logger_name='ImmuScope', log_suffix=''):
